@@ -1,0 +1,8 @@
+export enum OrderStatus {
+  PENDIENTE = 'PENDIENTE',
+  EN_PROCESO = 'EN_PROCESO',
+  PAGADO = 'PAGADO',
+  ENTREGADO = 'ENTREGADO',
+  ASIGNADO = 'ASIGNADO',
+  EN_CAMINO = 'EN_CAMINO',
+}
