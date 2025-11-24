@@ -87,7 +87,10 @@ export class Usuario {
 
   @Column({ type: 'timestamptz', nullable: true })
   resetPasswordExpires?: Date;
-
+  
+  @Column({ name: 'fcm_token', type: 'varchar', length: 255, nullable: true })
+  fcmToken: string;
+  
   @ApiProperty({
     description: 'Rol del usuario',
     example: () => Role,
@@ -109,5 +112,6 @@ export class Usuario {
   favoritos: Favorito[];
 
   @OneToOne(() => Driver, (driver) => driver.user)
-driver: Driver;
+  driver: Driver;
+  
 }

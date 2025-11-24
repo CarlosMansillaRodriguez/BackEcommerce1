@@ -1,5 +1,6 @@
-import { Column, Entity, ManyToMany, PrimaryGeneratedColumn } from "typeorm";
+import { Column, Entity, ManyToMany, OneToMany, PrimaryGeneratedColumn } from "typeorm";
 import { Role } from "./role.entity";
+import { RolPermiso } from "./permiso_rol.entity";
 
 @Entity()
 export class Permiso{
@@ -9,11 +10,9 @@ export class Permiso{
     @Column('text')
     nombre:string
     
-
-
-    @ManyToMany(
-        ()=>Role,
-        (role)=>role.permisos
+    @OneToMany(
+        ()=>RolPermiso,
+        (rolPermiso)=>rolPermiso.permiso
     )
-    role:Role[]
+    rolPermiso:RolPermiso[]
 }

@@ -4,6 +4,7 @@ import { Order } from "src/modules/order/entities/order.entity";
 import { OrderProduct } from "src/modules/order/entities/orderProduct.entity";
 import { Column, DeleteDateColumn, Entity,ManyToOne, OneToMany, PrimaryGeneratedColumn } from "typeorm";
 import { Favorito } from '../../favorito/entities/favorito.entity';
+import { Descuento } from "src/modules/descuento/entities/descuento.entity";
 
 @Entity()
 export class Product {
@@ -84,5 +85,8 @@ export class Product {
 @OneToMany(() => Favorito, (f) => f.producto)
 favoritos: Favorito[];
 
+    @ApiProperty({ type: [Descuento], description: 'Descuentos aplicados al producto' })
+    @OneToMany(() => Descuento, (descuento) => descuento.producto)
+    descuentos: Descuento[];
 
 }

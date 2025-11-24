@@ -26,9 +26,8 @@ export class DriverGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   constructor(private readonly driverService: DriverService) {}
 
-  // 🟢 Se ejecuta cuando un cliente se conecta
+  // 🟢 CLIENTE/CHOFER SE CONECTA
   handleConnection(client: Socket) {
-    // 🧩 Asegurar que userId y role sean strings (no arrays)
     const userId = Array.isArray(client.handshake.query.userId)
       ? client.handshake.query.userId[0]
       : client.handshake.query.userId;
@@ -38,9 +37,7 @@ export class DriverGateway implements OnGatewayConnection, OnGatewayDisconnect {
       : client.handshake.query.role;
 
     if (!userId || !role) {
-      console.log(
-        `⚠️ Cliente ${client.id} no envió credenciales, desconectando...`,
-      );
+      console.log(`⚠️ Cliente ${client.id} no envió credenciales, desconectando...`);
       client.disconnect();
       return;
     }
@@ -51,48 +48,55 @@ export class DriverGateway implements OnGatewayConnection, OnGatewayDisconnect {
       role: String(role),
     });
 
-    // 🏠 Crear sala privada (client_X o driver_X)
     const privateRoom = `${String(role).toLowerCase()}_${userId}`;
     client.join(privateRoom);
 
     console.log(`🟢 Usuario conectado → ${role} #${userId} (${client.id})`);
     console.log(`🏠 Sala privada creada: ${privateRoom}`);
-    console.log(
-      `👥 Total de clientes conectados: ${this.connectedClients.size}`,
-    );
+    console.log(`👥 Total de clientes conectados: ${this.connectedClients.size}`);
   }
 
-  // 🔴 Se ejecuta cuando un cliente se desconecta
+  // 🔴 CLIENTE/CHOFER SE DESCONECTA
   handleDisconnect(client: Socket) {
     this.connectedClients.delete(client.id);
     console.log(`🔴 Cliente desconectado: ${client.id}`);
     console.log(`👥 Clientes restantes: ${this.connectedClients.size}`);
   }
 
-  // 🚪 Cliente o chofer se une a la sala de su orden
+  // 🚪 CLIENTE/CHOFER SE UNE A UNA ORDEN
   @SubscribeMessage('joinOrderRoom')
   handleJoinRoom(@MessageBody() raw: any, @ConnectedSocket() client: Socket) {
     const data = raw?.data || raw;
     const orderId = data?.orderId;
+
+    if (!orderId || isNaN(orderId)) {
+      console.log(`⚠️ Cliente ${client.id} intentó unirse sin orderId válido →`, data);
+      client.emit('system:error', { message: '❌ orderId inválido o ausente' });
+      return;
+    }
 
     const room = `order_${orderId}`;
     client.join(room);
 
     console.log(`🚪 Cliente ${client.id} se unió a la sala ${room}`);
     console.log('🏠 Salas del cliente:', Array.from(client.rooms));
-    client.emit('system:joined', { message: `Te uniste a la sala ${room}` });
+    client.emit('system:joined', { message: `✅ Te uniste a la sala ${room}` });
   }
+
+  // 🛰️ CHOFER ACTUALIZA SU UBICACIÓN
   @SubscribeMessage('driver:updateLocation')
   async handleDriverLocationUpdate(
-    @MessageBody()
-    data: {
-      driverId: number;
-      orderId: number;
-      latitude: number;
-      longitude: number;
-    },
+    @MessageBody() data: any,
     @ConnectedSocket() client: Socket,
   ) {
+    if (!data?.orderId || !data?.driverId) {
+      console.log(`⚠️ Datos inválidos en driver:updateLocation →`, data);
+      client.emit('system:error', {
+        message: '❌ Falta orderId o driverId en driver:updateLocation',
+      });
+      return;
+    }
+
     console.log('🛰️ Evento recibido: driver:updateLocation');
     console.log('📦 Datos recibidos:', data);
 
@@ -100,81 +104,82 @@ export class DriverGateway implements OnGatewayConnection, OnGatewayDisconnect {
     await this.driverService.updateLocation(data.driverId, {
       latitude: data.latitude,
       longitude: data.longitude,
-    });
+    } as UpdateLocationDto);
 
-    // ⚙️ Cambiar estado de la orden a EN_CAMINO si aún no lo está
+    // 🚚 Cambiar estado de la orden a EN_CAMINO
     const order = await this.driverService.markOrderAsInTransit(data.orderId);
 
     const room = `order_${data.orderId}`;
     console.log(`📡 Enviando evento a la sala: ${room}`);
 
-    // 🔔 Notificar nueva ubicación
+    // 🔔 Notificar ubicación actualizada
     this.server.to(room).emit('driver:locationUpdated', {
       ...data,
       status: order.status,
     });
 
-    client.emit('system:ack', {
-      message: 'Ubicación procesada correctamente.',
-    });
+    client.emit('system:ack', { message: '✅ Ubicación procesada correctamente' });
   }
 
-  // 📦 Pedido entregado
+  // 📦 CHOFER MARCA PEDIDO COMO ENTREGADO
   @SubscribeMessage('order:delivered')
   async handleOrderDelivered(@MessageBody() data: { orderId: number }) {
+    if (!data?.orderId) {
+      console.log(`⚠️ orderId faltante en order:delivered →`, data);
+      return;
+    }
+
     console.log('📦 Pedido entregado recibido:', data);
 
     await this.driverService.markOrderAsDelivered(data.orderId);
     const room = `order_${data.orderId}`;
 
-    // 📢 Notificar a todos los clientes en la sala
+    // 📢 Notificar entrega a todos los clientes en la sala
     this.server.to(room).emit('order:delivered', {
       orderId: data.orderId,
       status: 'ENTREGADO',
     });
+
     console.log(`✅ Pedido #${data.orderId} marcado como ENTREGADO`);
 
-    // 🧹 Cerrar la sala al completar
+    // 🧹 Cerrar la sala (ambos salen)
     const sockets = await this.server.in(room).fetchSockets();
     for (const s of sockets) s.leave(room);
     console.log(`🧹 Sala ${room} cerrada correctamente`);
   }
 
-  // 📢 Notificar asignación de chofer (solo cliente y chofer)
-  async notifyAssignedOrder(
-    orderId: number,
-    clientId: number,
-    driverId: number,
-  ) {
-    console.log(
-      `🚀 Notificando asignación → client_${clientId}, driver_${driverId}`,
-    );
+  // 📢 NOTIFICAR ASIGNACIÓN DE CHOFER
+  async notifyAssignedOrder(orderId: number, clientId: number, driverId: number) {
+    console.log(`🚀 Notificando asignación → client_${clientId}, driver_${driverId}`);
 
-    // 🔔 Notificar al cliente
     this.server.to(`client_${clientId}`).emit('order:assigned', {
       orderId,
       driverId,
-      message: `Tu pedido #${orderId} fue asignado al chofer #${driverId}`,
+      message: `🛒 Tu pedido #${orderId} fue asignado al chofer #${driverId}`,
     });
 
-    // 🔔 Notificar al chofer
     this.server.to(`driver_${driverId}`).emit('order:assigned', {
       orderId,
-      message: `Tienes una nueva orden asignada (#${orderId})`,
+      message: `🚗 Tienes una nueva orden asignada (#${orderId})`,
     });
   }
 
-  // 🧩 Debug: ver quiénes están en una sala
+  // 🧩 DEBUG: VER MIEMBROS DE UNA SALA
   @SubscribeMessage('debug:listRoom')
-  async handleListRoom(
-    @MessageBody() raw: any,
-    @ConnectedSocket() client: Socket,
-  ) {
+  async handleListRoom(@MessageBody() raw: any, @ConnectedSocket() client: Socket) {
     const data = raw?.data || raw;
-    const room = `order_${data.orderId}`;
+    const orderId = data?.orderId;
+
+    if (!orderId) {
+      client.emit('system:error', { message: '❌ orderId requerido para listar sala' });
+      return;
+    }
+
+    const room = `order_${orderId}`;
     const sockets = await this.server.in(room).fetchSockets();
     const ids = sockets.map((s) => s.id);
     console.log(`🧩 Sockets en sala ${room}:`, ids);
+
     client.emit('system:roomMembers', {
       room,
       total: ids.length,

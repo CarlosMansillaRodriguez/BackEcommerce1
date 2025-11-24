@@ -9,8 +9,8 @@ import { OrderController } from './order.controller';
 import { AuthModule } from '../auth/auth.module';
 import { ProductModule } from '../product/product.module';
 import { Driver } from '../driver/entities/driver.entity';
-import { DriverModule } from '../driver/driver.module'; // ✅ Importa el módulo que exporta DriverGateway
-
+import { DriverModule } from '../driver/driver.module';
+import { FirebaseModule } from 'src/modules/firebase/firebase.module';
 @Module({
   controllers: [OrderController],
   providers: [OrderService],
@@ -18,7 +18,8 @@ import { DriverModule } from '../driver/driver.module'; // ✅ Importa el módul
     TypeOrmModule.forFeature([Order, OrderProduct, Driver]),
     AuthModule,
     ProductModule,
-    DriverModule, // ✅ AGREGA ESTO
+    DriverModule,
+    FirebaseModule, // ✅ <-- Necesario para usar FirebaseService
   ],
   exports: [OrderService],
 })

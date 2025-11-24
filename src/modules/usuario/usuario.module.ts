@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { Usuario } from './entities/usuario.entity';
@@ -12,12 +12,12 @@ import { RoleModule } from '../role/role.module';
   providers: [UsuarioService],
   imports:[
     TypeOrmModule.forFeature([Usuario]),
-    RoleModule
+    forwardRef(() => RoleModule)
   ],
 
   exports:[
     TypeOrmModule,
-    UsuarioModule
+    UsuarioService
   ] ,
 })
 export class UsuarioModule {}

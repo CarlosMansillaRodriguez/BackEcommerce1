@@ -3,11 +3,10 @@ import { PassportStrategy } from "@nestjs/passport";
 import { InjectRepository } from "@nestjs/typeorm";
 import { UnauthorizedException } from "@nestjs/common";
 
-import { Role } from "src/modules/role/entities/role.entity";
 import { Usuario } from "src/modules/usuario/entities/usuario.entity";
 import { JwtPayload } from "../interfaces";
 
-import { Repository } from "typeorm";
+import { DataSource, Repository } from "typeorm";
 import { ExtractJwt, Strategy } from "passport-jwt";
 
 
@@ -15,7 +14,8 @@ export class JwtStrategy extends PassportStrategy(Strategy){
     constructor(
         @InjectRepository(Usuario)
         private readonly userRepository:Repository<Usuario>,
-        configService:ConfigService
+        configService:ConfigService,
+         private readonly dataSource: DataSource,
 
     ){
         super({
@@ -25,11 +25,12 @@ export class JwtStrategy extends PassportStrategy(Strategy){
     }
     async validate(payload:JwtPayload): Promise<Usuario> {
         const {id,roleId}=payload;
+
         const user=await this.userRepository.findOne({
             where:{id},
-            relations:['role','role.permisos']
+            relations:['role','role.rolPermiso','role.rolPermiso.permiso']
         })
-        //console.log(user)
+        //console.log( JSON.stringify(user, null, 2))
         if(!user)
             throw new UnauthorizedException('Token no valid')
 

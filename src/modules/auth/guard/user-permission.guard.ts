@@ -17,8 +17,10 @@ export class UserPermissionGuard implements CanActivate {
     const req=context.switchToHttp().getRequest();
     const user=req.user as Usuario
     //console.log(user)
-    const  permisos=user.role.permisos;
-    const permisosPlane=permisos.map((permiso)=>permiso.nombre)
+    const  permisos=user.role.rolPermiso;
+    console.log(permisos)
+    const permisosPlane=permisos.filter((permiso)=>permiso.status==true).map((permiso)=>permiso.permiso.nombre)
+ 
     console.log(permisosPlane,validPermissions)
     if(!validPermissions || validPermissions.length==0)
       return true;

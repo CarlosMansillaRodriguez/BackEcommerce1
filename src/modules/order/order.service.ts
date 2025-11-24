@@ -10,7 +10,8 @@ import { Product } from '../product/entities/product.entity';
 import { OrderStatus } from 'src/common/enums/order-status.enums';
 import { Driver } from '../driver/entities/driver.entity';
 import { UpdateLocationDto } from './dto/update-location.dto';
-import { DriverGateway } from '../driver/driver.gateway'; // ✅ para emitir WS
+import { DriverGateway } from '../driver/driver.gateway';
+import { FirebaseService } from 'src/modules/firebase/firebase.service'; // ✅ agregado
 
 @Injectable()
 export class OrderService {
@@ -23,10 +24,12 @@ export class OrderService {
     @InjectRepository(Driver)
     private readonly driverRepository: Repository<Driver>,
 
-    private readonly driverGateway: DriverGateway, // ✅ conexión WS
+    private readonly driverGateway: DriverGateway,
+
+    private readonly firebaseService: FirebaseService, // ✅ inyectamos FCM
   ) {}
 
-  // 🆕 Crear nueva orden (cuando cliente compra)
+  // 🆕 Crear nueva orden
   async create(
     userId: number,
     items: any[],
@@ -71,6 +74,23 @@ export class OrderService {
 
       await queryRunner.commitTransaction();
       console.log(`🎉 Orden #${order.id} creada exitosamente.`);
+
+      // 🔔 Notificar al cliente (pedido confirmado)
+      const user = await queryRunner.manager.findOne(Usuario, {
+        where: { id: userId },
+        select: ['id', 'nombre', 'fcmToken'],
+      });
+
+      if (user?.fcmToken) {
+        await this.firebaseService.sendToDevice(
+          user.fcmToken,
+          '¡Pedido confirmado! 🎉',
+          `Tu pedido #${order.id} ha sido recibido y está en proceso.`,
+          { orderId: order.id.toString(), type: 'order_created' },
+        );
+        console.log(`📩 Notificación enviada al cliente ${user.nombre}`);
+      }
+
       return await this.orderRepository.findOne({
         where: { id: order.id },
         relations: ['usuario', 'orderProducts', 'orderProducts.product'],
@@ -84,26 +104,7 @@ export class OrderService {
     }
   }
 
-  // 📋 Listar todas las órdenes (admin)
-  async findAllOrders() {
-    const orders = await this.orderRepository.find({
-      relations: ['usuario', 'driver', 'orderProducts', 'orderProducts.product'],
-    });
-    console.log(`📋 Total de órdenes: ${orders.length}`);
-    return orders;
-  }
-
-  // 🧾 Historial de órdenes de un cliente
-  async findClientOrderHistory(user: Usuario) {
-    const orders = await this.orderRepository.find({
-      where: { usuario: { id: user.id } },
-      relations: ['orderProducts', 'orderProducts.product', 'driver'],
-    });
-    console.log(`🧾 Historial de usuario #${user.id}: ${orders.length} órdenes`);
-    return orders;
-  }
-
-  // 🚗 Asignar chofer (HTTP → WS)
+  // 🚗 Asignar chofer
   async assignDriver(orderId: number, driverId: number) {
     console.log(`🚗 [ORDER] Asignando chofer #${driverId} a orden #${orderId}...`);
 
@@ -113,19 +114,37 @@ export class OrderService {
     });
     if (!order) throw new NotFoundException('❌ Orden no encontrada');
 
-    const driver = await this.driverRepository.findOne({ where: { id: driverId } });
+    const driver = await this.driverRepository.findOne({
+      where: { id: driverId },
+      relations: ['user'], // para obtener fcmToken del chofer
+    });
     if (!driver) throw new NotFoundException('❌ Chofer no encontrado');
 
     order.driver = driver;
     order.status = OrderStatus.ASIGNADO;
     await this.orderRepository.save(order);
 
-    // 🧠 Extraer IDs
+    // 📡 Notificar vía WebSocket
     const clientId = order.usuario.id;
-
-    // 🔔 Notificar SOLO a cliente y chofer correctos
-    console.log('📡 Notificando asignación vía WebSocket...');
     await this.driverGateway.notifyAssignedOrder(orderId, clientId, driverId);
+
+    // 🔔 Enviar notificaciones push
+    if (order.usuario?.fcmToken) {
+      await this.firebaseService.sendToDevice(
+        order.usuario.fcmToken,
+        '🚚 Pedido en camino',
+        `Tu pedido #${order.id} fue asignado al chofer.`,
+        { orderId: order.id.toString(), type: 'order_assigned' },
+      );
+    }
+    if (driver.user?.fcmToken) {
+      await this.firebaseService.sendToDevice(
+        driver.user.fcmToken,
+        '🆕 Nuevo pedido asignado',
+        `Se te asignó la orden #${order.id}.`,
+        { orderId: order.id.toString(), type: 'driver_assigned' },
+      );
+    }
 
     console.log(`✅ Chofer #${driverId} asignado a orden #${orderId}`);
     return {
@@ -134,9 +153,51 @@ export class OrderService {
     };
   }
 
-  // 📍 Actualizar ubicación de entrega (cliente)
+  // 📦 Marcar como entregado
+  async markAsDelivered(orderId: number) {
+    console.log(`📦 Marcando orden #${orderId} como ENTREGADO...`);
+    const order = await this.orderRepository.findOne({
+      where: { id: orderId },
+      relations: ['usuario'],
+    });
+    if (!order) throw new NotFoundException('❌ Orden no encontrada');
+
+    order.status = OrderStatus.ENTREGADO;
+    await this.orderRepository.save(order);
+
+    // 🔔 Notificar al cliente
+    if (order.usuario?.fcmToken) {
+      await this.firebaseService.sendToDevice(
+        order.usuario.fcmToken,
+        '✅ Pedido entregado',
+        `Tu pedido #${order.id} ha sido entregado con éxito.`,
+        { orderId: order.id.toString(), type: 'order_delivered' },
+      );
+    }
+
+    console.log(`✅ Orden #${orderId} entregada con éxito`);
+    return order;
+  }
+
+  // 🧾 Historial de órdenes de un cliente
+  async findClientOrderHistory(user: Usuario) {
+    const orders = await this.orderRepository.find({
+      where: { usuario: { id: user.id } },
+      relations: ['orderProducts', 'orderProducts.product', 'driver'],
+    });
+    return orders;
+  }
+
+  // 📋 Listar todas las órdenes (admin)
+  async findAllOrders() {
+    const orders = await this.orderRepository.find({
+      relations: ['usuario', 'driver', 'orderProducts', 'orderProducts.product'],
+    });
+    return orders;
+  }
+
+  // 📍 Actualizar ubicación del pedido
   async updateLocation(orderId: number, data: UpdateLocationDto) {
-    console.log(`📍 Actualizando ubicación para orden #${orderId}...`);
     const order = await this.orderRepository.findOne({ where: { id: orderId } });
     if (!order) throw new NotFoundException('❌ Orden no encontrada');
 
@@ -150,25 +211,10 @@ export class OrderService {
     return { message: 'Ubicación actualizada', order };
   }
 
-  // 📦 Marcar como entregado
-  async markAsDelivered(orderId: number) {
-    console.log(`📦 Marcando orden #${orderId} como ENTREGADO...`);
-    const order = await this.orderRepository.findOne({ where: { id: orderId } });
-    if (!order) throw new NotFoundException('❌ Orden no encontrada');
-
-    order.status = OrderStatus.ENTREGADO;
-    await this.orderRepository.save(order);
-
-    console.log(`✅ Orden #${orderId} entregada con éxito`);
-    return order;
-  }
-
   // 🗑️ Eliminar orden
   async remove(id: number) {
-    console.log(`🗑️ Eliminando orden #${id}`);
     const order = await this.orderRepository.findOne({ where: { id } });
     if (!order) throw new NotFoundException('Orden no encontrada');
     await this.orderRepository.remove(order);
-    console.log('✅ Orden eliminada correctamente');
   }
 }

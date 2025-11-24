@@ -9,7 +9,6 @@ import { UsuarioModule } from '../usuario/usuario.module';
 import { JwtStrategy } from './strategies/jwt-strategy';
 
 
-import { RoleModule } from '../role/role.module';
 import { BitacoraModule } from '../bitacora/bitacora.module';
 import { MailModule } from '../mail/mail.module';
 
@@ -30,7 +29,6 @@ import { MailModule } from '../mail/mail.module';
       }
     }),
     UsuarioModule,
-    RoleModule,
     BitacoraModule,
     MailModule
   ],

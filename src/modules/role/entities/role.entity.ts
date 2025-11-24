@@ -1,7 +1,7 @@
-import { AfterInsert, BeforeInsert, BeforeUpdate, Column, CreateDateColumn, DeleteDateColumn, Entity, JoinTable, ManyToMany, OneToMany, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
-import { Permiso } from "./permiso.entity";
-import { Usuario } from "src/modules/usuario/entities/usuario.entity";
+import { Column, CreateDateColumn, DeleteDateColumn, Entity, OneToMany, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
 import { ApiProperty } from "@nestjs/swagger";
+import { Usuario } from "src/modules/usuario/entities/usuario.entity";
+import { RolPermiso } from "./permiso_rol.entity";
 
 @Entity()
 export class Role {
@@ -29,14 +29,11 @@ export class Role {
     )
     usuarios:Usuario[]
 
-    @ManyToMany(
-        ()=>Permiso,
-        (permiso)=>permiso.role
+    @OneToMany(
+        ()=>RolPermiso,
+        (rolPermiso) =>rolPermiso.role,
     )
-    @JoinTable({
-        name:'rol_permiso'
-    })
-    permisos:Permiso[];
+    rolPermiso:RolPermiso[]
 
     @CreateDateColumn({
         type:'timestamptz',
@@ -55,12 +52,6 @@ export class Role {
     @DeleteDateColumn({ type: 'timestamptz',
         nullable: true })
     deletedAt?:Date
-
-
-
-
-    
-    
 }
 
 

@@ -3,22 +3,38 @@ import { InjectRepository } from '@nestjs/typeorm';
 
 import { Repository } from 'typeorm';
 import { Role } from './entities/role.entity';
+import { RolPermiso } from './entities/permiso_rol.entity';
+import { Usuario } from '../usuario/entities/usuario.entity';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { CreateRoleDto } from './dto/create-role.dto';
+import { UpdateRolePermissionsDto } from './dto/update-permiso.dto';
+import { CreateBitacoraDto } from '../bitacora/dto/create-bitacora.dto';
+import { LogAccions } from 'src/common/enums/accions.enums';
+import { BitacoraService } from '../bitacora/bitacora.service';
 
 @Injectable()
 export class RoleService {
   constructor(
     @InjectRepository(Role)
-    private readonly roleRepository:Repository<Role>
+    private readonly roleRepository:Repository<Role>,
+    @InjectRepository(RolPermiso)
+    private readonly rolPermisoRepository:Repository<RolPermiso>,
+    private readonly logService:BitacoraService,
   ){}
 
   /*Crea un nuevo rol */
-  async create(createRoleDto: CreateRoleDto) {
+  async create(createRoleDto: CreateRoleDto, user: Usuario, ip: string) {
     try{
       console.log(createRoleDto.nombre)
       const role = this.roleRepository.create(createRoleDto);
-      return await this.roleRepository.save(role);
+      await this.roleRepository.save(role);
+      const log:CreateBitacoraDto = {
+        ip,
+        accion:LogAccions.CREACION_ROL,
+        userId:+ user.id
+      }
+      await this.logService.create(log);
+      return role;
     } catch (error) {
       this.handleDBError(error)
     }
@@ -32,24 +48,39 @@ export class RoleService {
   async findOne(id: number) {
     const role=await this.roleRepository.findOne({
       where:{id},
-      relations:['permisos']
+      relations:['rolPermiso.permiso']
     })
     if(!role)
       throw new NotFoundException(`role with id ${id} not found`)
-    return role;
+
+    const rpData = {
+      id: role.id,
+      nombre: role.nombre,
+      permisos : role.rolPermiso.map(rp => ({
+        id: rp.permiso.id,
+        nombre: rp.permiso.nombre,
+        status: rp.status
+      }))
+    }
+    return rpData;
   }
 
-  async update(id: number, updateRoleDto: UpdateRoleDto) {
+  async update(id: number, updateRoleDto: UpdateRoleDto, user:Usuario, ip: string) {
     await this.findOne(id)
     const role=await this.roleRepository.preload({
       id,
       ...updateRoleDto
     })
-
+    const log:CreateBitacoraDto = {
+      ip,
+      accion:LogAccions.EDITO_ROL,
+      userId:+ user.id
+    }
+    await this.logService.create(log);
     return this.roleRepository.save(role);
   }
 
-  async remove(id: number) {
+  async remove(id: number, user :Usuario, ip:string) {
     const role =await this.roleRepository.findOne({
       where:{id},
       relations:['usuarios']
@@ -57,7 +88,12 @@ export class RoleService {
     
     if(role.usuarios.length>0)
       throw new UnauthorizedException('No se puede eliminar un rol con usuarios asignados');
-
+    const log:CreateBitacoraDto = {
+      ip,
+      accion:LogAccions.ELIMINO_ROL,
+      userId:+ user.id
+    }
+    await this.logService.create(log);
     return this.roleRepository.softRemove(role)
   }
 
@@ -71,6 +107,24 @@ export class RoleService {
     return await this.roleRepository.restore(id);
   }
   
+
+  async actualizarPermisosxRole(updateRolePermDto:UpdateRolePermissionsDto) {
+    
+    const {id, permisos}=updateRolePermDto;
+    
+    for(const permiso of permisos){
+      const rp= await this.rolPermisoRepository.findOne({
+        where:{
+          role:{id},
+          permiso:{id:permiso.id}
+        }
+      })
+      rp.status=permiso.status;
+      await this.rolPermisoRepository.save(rp);  
+    }
+    return await  this.findOne(id)
+
+  }
 
   private handleDBError(error:any) {
     if(error.code==='23505'){

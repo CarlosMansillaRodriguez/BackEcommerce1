@@ -3,21 +3,27 @@ import { InjectRepository } from '@nestjs/typeorm';
 
 import { Repository } from 'typeorm';
 import { Product } from './entities/product.entity';
+import { Usuario } from '../usuario/entities/usuario.entity';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { CreateBitacoraDto } from '../bitacora/dto/create-bitacora.dto';
 import { CategoryService } from '../category/category.service';
+import { BitacoraService } from '../bitacora/bitacora.service';
+import { LogAccions } from 'src/common/enums/accions.enums';
 
 @Injectable()
 export class ProductService {
   constructor(
     @InjectRepository(Product)
     private readonly productRepository:Repository<Product>,
+
+    private readonly logService:BitacoraService,
     
     private readonly categoryService:CategoryService
   ){}
 
 
-  async create(createProductDto: CreateProductDto) {
+  async create(createProductDto: CreateProductDto,user:Usuario,ip:string) {
     const {categoryId,...productData}=createProductDto;
     
     try {
@@ -27,6 +33,11 @@ export class ProductService {
         category
       })
       await this.productRepository.save(product);
+      const log:CreateBitacoraDto = {
+        ip,
+        userId: +user.id,
+        accion: LogAccions.CREACION_PRODUCTO
+      }
       return product
       
     } catch (error) {
@@ -53,7 +64,7 @@ export class ProductService {
 
   }
 
-  async update(id: number, updateProductDto: UpdateProductDto) {
+  async update(id: number, updateProductDto: UpdateProductDto, user: Usuario, ip: string) {
     const {categoryId, ...productData} = updateProductDto;
     const category = await this.categoryService.findOne(categoryId)
 
@@ -62,12 +73,24 @@ export class ProductService {
       throw new NotFoundException(`product with id ${id} not found`)
     
     await this.productRepository.save(product)
+    const log:CreateBitacoraDto = {
+      ip,
+      userId: +user.id,
+      accion: LogAccions.EDITO_PRODUCTO
+    }
+    this.logService.create(log);
     return product;
   }
 
-  async remove(id: number) {
+  async remove(id: number, user: Usuario, ip: string) {
     await this.findOne(id)
     await this.productRepository.softDelete(id)
+    const log:CreateBitacoraDto = {
+      ip,
+      userId: +user.id,
+      accion: LogAccions.ELIMINO_PRODUCTO
+    }
+    this.logService.create(log);
   }
 
 
